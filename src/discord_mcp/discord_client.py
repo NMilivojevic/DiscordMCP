@@ -1,0 +1,251 @@
+"""Wrapper async sobre discord.py con las operaciones que exponemos como tools MCP."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from typing import Any
+
+import discord
+
+logger = logging.getLogger(__name__)
+
+
+class DiscordError(Exception):
+    """Error de uso (id inválido, canal no encontrado, permisos, etc.)."""
+
+
+def _build_intents() -> discord.Intents:
+    intents = discord.Intents.default()
+    intents.guilds = True
+    intents.guild_messages = True
+    # Intents privilegiados: hay que habilitarlos en el Developer Portal (ver README).
+    intents.message_content = True
+    intents.members = True
+    return intents
+
+
+def _parse_id(raw_id: str, kind: str) -> int:
+    try:
+        return int(raw_id)
+    except (TypeError, ValueError) as exc:
+        raise DiscordError(f"{kind} inválido: {raw_id!r} no es un snowflake numérico.") from exc
+
+
+class DiscordService:
+    """Mantiene un `discord.Client` corriendo en background y ofrece helpers async."""
+
+    def __init__(self, token: str) -> None:
+        self._token = token
+        self.client = discord.Client(intents=_build_intents())
+        self._run_task: asyncio.Task[None] | None = None
+
+    async def start(self, ready_timeout: float = 60.0) -> None:
+        self._run_task = asyncio.create_task(self.client.start(self._token))
+        deadline = time.monotonic() + ready_timeout
+        while True:
+            if self._run_task.done():
+                # Propaga el error real (p.ej. discord.LoginFailure por token inválido)
+                # en vez de fallar más abajo con un RuntimeError poco claro.
+                self._run_task.result()
+                raise DiscordError("El proceso del bot de Discord terminó antes de quedar listo.")
+            try:
+                await self.client.wait_until_ready()
+                break
+            except RuntimeError:
+                # `client.start()` todavía no corrió su primer paso (no inicializó
+                # el Event interno). Reintentamos hasta que lo haga.
+                if time.monotonic() > deadline:
+                    raise DiscordError(
+                        "Tiempo de espera agotado conectando el bot de Discord."
+                    ) from None
+                await asyncio.sleep(0.05)
+        logger.info("Bot de Discord conectado como %s", self.client.user)
+
+    async def stop(self) -> None:
+        await self.client.close()
+        if self._run_task is not None:
+            self._run_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._run_task
+
+    # -- lookups -----------------------------------------------------------
+
+    def _get_guild(self, guild_id: str) -> discord.Guild:
+        gid = _parse_id(guild_id, "guild_id")
+        guild = self.client.get_guild(gid)
+        if guild is None:
+            raise DiscordError(
+                f"No se encontró el servidor {guild_id}. Verificá que el bot esté agregado a ese servidor."
+            )
+        return guild
+
+    async def _get_channel(self, channel_id: str) -> discord.abc.GuildChannel | discord.Thread:
+        cid = _parse_id(channel_id, "channel_id")
+        channel = self.client.get_channel(cid)
+        if channel is None:
+            try:
+                channel = await self.client.fetch_channel(cid)
+            except discord.NotFound as exc:
+                raise DiscordError(f"No se encontró el canal {channel_id}.") from exc
+            except discord.Forbidden as exc:
+                raise DiscordError(f"El bot no tiene permiso para acceder al canal {channel_id}.") from exc
+        return channel  # type: ignore[return-value]
+
+    async def _get_messageable_channel(self, channel_id: str) -> discord.abc.Messageable:
+        channel = await self._get_channel(channel_id)
+        if not isinstance(channel, discord.abc.Messageable):
+            raise DiscordError(f"El canal {channel_id} no admite mensajes.")
+        return channel
+
+    async def _get_member(self, guild: discord.Guild, user_id: str) -> discord.Member:
+        uid = _parse_id(user_id, "user_id")
+        member = guild.get_member(uid)
+        if member is None:
+            try:
+                member = await guild.fetch_member(uid)
+            except discord.NotFound as exc:
+                raise DiscordError(f"No se encontró el usuario {user_id} en el servidor {guild.id}.") from exc
+        return member
+
+    def _get_role(self, guild: discord.Guild, role_id: str) -> discord.Role:
+        rid = _parse_id(role_id, "role_id")
+        role = guild.get_role(rid)
+        if role is None:
+            raise DiscordError(f"No se encontró el rol {role_id} en el servidor {guild.id}.")
+        return role
+
+    # -- listado -------------------------------------------------------------
+
+    def list_guilds(self) -> list[dict[str, Any]]:
+        return [
+            {"id": str(g.id), "name": g.name, "member_count": g.member_count}
+            for g in self.client.guilds
+        ]
+
+    def list_channels(self, guild_id: str) -> list[dict[str, Any]]:
+        guild = self._get_guild(guild_id)
+        result = []
+        for ch in guild.channels:
+            result.append(
+                {
+                    "id": str(ch.id),
+                    "name": ch.name,
+                    "type": str(ch.type),
+                    "category": ch.category.name if ch.category else None,
+                }
+            )
+        return result
+
+    async def list_members(self, guild_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        guild = self._get_guild(guild_id)
+        members = []
+        async for member in guild.fetch_members(limit=limit):
+            members.append(
+                {
+                    "id": str(member.id),
+                    "name": str(member),
+                    "display_name": member.display_name,
+                    "bot": member.bot,
+                }
+            )
+        return members
+
+    def list_roles(self, guild_id: str) -> list[dict[str, Any]]:
+        guild = self._get_guild(guild_id)
+        return [
+            {"id": str(role.id), "name": role.name, "position": role.position}
+            for role in guild.roles
+        ]
+
+    # -- mensajes --------------------------------------------------------
+
+    async def send_message(self, channel_id: str, content: str) -> dict[str, Any]:
+        channel = await self._get_messageable_channel(channel_id)
+        message = await channel.send(content)
+        return {
+            "id": str(message.id),
+            "channel_id": str(message.channel.id),
+            "jump_url": message.jump_url,
+        }
+
+    async def read_messages(
+        self, channel_id: str, limit: int = 20, before_message_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        channel = await self._get_messageable_channel(channel_id)
+        before = None
+        if before_message_id is not None:
+            before = discord.Object(id=_parse_id(before_message_id, "before_message_id"))
+        messages = []
+        async for msg in channel.history(limit=limit, before=before):
+            messages.append(
+                {
+                    "id": str(msg.id),
+                    "author": str(msg.author),
+                    "author_id": str(msg.author.id),
+                    "content": msg.content,
+                    "timestamp": msg.created_at.isoformat(),
+                    "jump_url": msg.jump_url,
+                }
+            )
+        return messages
+
+    # -- hilos y reacciones -------------------------------------------------
+
+    async def create_thread(
+        self,
+        channel_id: str,
+        name: str,
+        message_id: str | None = None,
+        auto_archive_minutes: int = 1440,
+    ) -> dict[str, Any]:
+        channel = await self._get_channel(channel_id)
+        if not isinstance(channel, discord.TextChannel):
+            raise DiscordError("Sólo se pueden crear hilos en canales de texto.")
+        if message_id is not None:
+            mid = _parse_id(message_id, "message_id")
+            message = await channel.fetch_message(mid)
+            thread = await message.create_thread(
+                name=name, auto_archive_duration=auto_archive_minutes
+            )
+        else:
+            thread = await channel.create_thread(
+                name=name,
+                auto_archive_duration=auto_archive_minutes,
+                type=discord.ChannelType.public_thread,
+            )
+        return {"id": str(thread.id), "name": thread.name, "jump_url": thread.jump_url}
+
+    async def add_reaction(self, channel_id: str, message_id: str, emoji: str) -> dict[str, Any]:
+        channel = await self._get_messageable_channel(channel_id)
+        mid = _parse_id(message_id, "message_id")
+        message = await channel.fetch_message(mid)
+        await message.add_reaction(emoji)
+        return {"ok": True}
+
+    async def remove_reaction(self, channel_id: str, message_id: str, emoji: str) -> dict[str, Any]:
+        channel = await self._get_messageable_channel(channel_id)
+        mid = _parse_id(message_id, "message_id")
+        message = await channel.fetch_message(mid)
+        await message.remove_reaction(emoji, self.client.user)
+        return {"ok": True}
+
+    # -- roles -------------------------------------------------------------
+
+    async def add_role_to_member(self, guild_id: str, user_id: str, role_id: str) -> dict[str, Any]:
+        guild = self._get_guild(guild_id)
+        member = await self._get_member(guild, user_id)
+        role = self._get_role(guild, role_id)
+        await member.add_roles(role, reason="Solicitado vía Discord MCP")
+        return {"ok": True}
+
+    async def remove_role_from_member(
+        self, guild_id: str, user_id: str, role_id: str
+    ) -> dict[str, Any]:
+        guild = self._get_guild(guild_id)
+        member = await self._get_member(guild, user_id)
+        role = self._get_role(guild, role_id)
+        await member.remove_roles(role, reason="Solicitado vía Discord MCP")
+        return {"ok": True}

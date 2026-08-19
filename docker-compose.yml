@@ -1,0 +1,13 @@
+services:
+  discord-mcp:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN}
+      - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN}
+      - HOST=0.0.0.0
+      - PORT=8000
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+    restart: unless-stopped

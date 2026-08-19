@@ -1,0 +1,29 @@
+[project]
+name = "discord-mcp"
+version = "0.1.0"
+description = "Servidor MCP remoto (Streamable HTTP) que expone Discord como herramientas para conectores custom de Claude"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.0.0",
+    "discord.py>=2.4,<3",
+    "uvicorn[standard]>=0.30",
+    "starlette>=0.38",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+]
+
+[project.scripts]
+discord-mcp = "discord_mcp.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
