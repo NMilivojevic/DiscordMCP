@@ -203,6 +203,28 @@ class DiscordService:
             )
         return messages
 
+    async def _get_own_message(self, channel_id: str, message_id: str) -> discord.Message:
+        message = await self._get_message(channel_id, message_id)
+        if message.author.id != self.client.user.id:
+            raise DiscordError("Sólo se pueden editar o borrar mensajes enviados por el bot.")
+        return message
+
+    async def edit_message(self, channel_id: str, message_id: str, content: str) -> dict[str, Any]:
+        if not content.strip():
+            raise DiscordError("El contenido no puede estar vacío.")
+        message = await self._get_own_message(channel_id, message_id)
+        edited = await message.edit(content=content)
+        return {
+            "id": str(edited.id),
+            "channel_id": str(edited.channel.id),
+            "jump_url": edited.jump_url,
+        }
+
+    async def delete_message(self, channel_id: str, message_id: str) -> dict[str, Any]:
+        message = await self._get_own_message(channel_id, message_id)
+        await message.delete()
+        return {"ok": True, "deleted_message_id": str(message.id)}
+
     # -- adjuntos ------------------------------------------------------------
 
     async def _get_message(self, channel_id: str, message_id: str) -> discord.Message:

@@ -61,6 +61,16 @@ def _build_mcp_server(discord_service: DiscordService) -> MCPServer:
         return await discord_service.send_message(channel_id, content)
 
     @mcp.tool()
+    async def edit_message(channel_id: str, message_id: str, content: str) -> dict:
+        """Reemplaza el texto de un mensaje enviado por el bot (los adjuntos se conservan)."""
+        return await discord_service.edit_message(channel_id, message_id, content)
+
+    @mcp.tool()
+    async def delete_message(channel_id: str, message_id: str) -> dict:
+        """Borra de forma permanente un mensaje enviado por el bot."""
+        return await discord_service.delete_message(channel_id, message_id)
+
+    @mcp.tool()
     async def read_messages(
         channel_id: str, limit: int = 20, before_message_id: str | None = None
     ) -> list[dict]:

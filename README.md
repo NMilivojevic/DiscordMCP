@@ -13,6 +13,7 @@ Herramientas (tools) sobre la API de Discord, usando `discord.py`:
 - `list_members(guild_id, limit)` — miembros de un servidor.
 - `list_roles(guild_id)` — roles de un servidor.
 - `send_message(channel_id, content)` — enviar un mensaje.
+- `edit_message(channel_id, message_id, content)` / `delete_message(channel_id, message_id)` — editar o borrar mensajes del propio bot.
 - `read_messages(channel_id, limit, before_message_id)` — leer historial.
 - `read_attachment(channel_id, message_id, attachment_id, first_page)` — abrir un adjunto (imagen, PDF o texto).
 - `copy_attachments(source_channel_id, message_id, target_channel_id, content)` — copiar adjuntos a otro canal.
