@@ -14,6 +14,8 @@ Herramientas (tools) sobre la API de Discord, usando `discord.py`:
 - `list_roles(guild_id)` — roles de un servidor.
 - `send_message(channel_id, content)` — enviar un mensaje.
 - `read_messages(channel_id, limit, before_message_id)` — leer historial.
+- `read_attachment(channel_id, message_id, attachment_id, first_page)` — abrir un adjunto (imagen, PDF o texto).
+- `copy_attachments(source_channel_id, message_id, target_channel_id, content)` — copiar adjuntos a otro canal.
 - `create_thread(channel_id, name, message_id?, auto_archive_minutes)` — crear un hilo.
 - `add_reaction(channel_id, message_id, emoji)` / `remove_reaction(...)` — reacciones.
 - `add_role_to_member(guild_id, user_id, role_id)` / `remove_role_from_member(...)` — roles.

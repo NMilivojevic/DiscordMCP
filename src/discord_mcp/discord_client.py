@@ -10,6 +10,8 @@ from typing import Any
 
 import discord
 
+from . import attachments
+
 logger = logging.getLogger(__name__)
 
 
@@ -188,9 +190,59 @@ class DiscordService:
                     "content": msg.content,
                     "timestamp": msg.created_at.isoformat(),
                     "jump_url": msg.jump_url,
+                    "attachments": [
+                        {
+                            "id": str(a.id),
+                            "filename": a.filename,
+                            "content_type": a.content_type,
+                            "size": a.size,
+                        }
+                        for a in msg.attachments
+                    ],
                 }
             )
         return messages
+
+    # -- adjuntos ------------------------------------------------------------
+
+    async def _get_message(self, channel_id: str, message_id: str) -> discord.Message:
+        channel = await self._get_messageable_channel(channel_id)
+        mid = _parse_id(message_id, "message_id")
+        try:
+            return await channel.fetch_message(mid)
+        except discord.NotFound as exc:
+            raise DiscordError(f"No se encontró el mensaje {message_id}.") from exc
+
+    async def read_attachment(
+        self, channel_id: str, message_id: str, attachment_id: str, first_page: int = 1
+    ) -> list[str | bytes]:
+        message = await self._get_message(channel_id, message_id)
+        aid = _parse_id(attachment_id, "attachment_id")
+        attachment = next((a for a in message.attachments if a.id == aid), None)
+        if attachment is None:
+            raise DiscordError(f"El mensaje {message_id} no tiene el adjunto {attachment_id}.")
+        if attachment.size > attachments.MAX_DOWNLOAD_BYTES:
+            raise DiscordError("El adjunto supera los 20 MB.")
+        data = await attachment.read()
+        try:
+            return await asyncio.to_thread(attachments.render, data, first_page)
+        except ValueError as exc:
+            raise DiscordError(str(exc)) from exc
+
+    async def copy_attachments(
+        self, source_channel_id: str, message_id: str, target_channel_id: str, content: str = ""
+    ) -> dict[str, Any]:
+        message = await self._get_message(source_channel_id, message_id)
+        if not message.attachments:
+            raise DiscordError(f"El mensaje {message_id} no tiene adjuntos.")
+        target = await self._get_messageable_channel(target_channel_id)
+        files = [await a.to_file() for a in message.attachments]
+        sent = await target.send(content or None, files=files)
+        return {
+            "id": str(sent.id),
+            "channel_id": str(sent.channel.id),
+            "jump_url": sent.jump_url,
+        }
 
     # -- hilos y reacciones -------------------------------------------------
 

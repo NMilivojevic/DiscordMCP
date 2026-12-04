@@ -10,6 +10,8 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "starlette>=0.38",
     "python-dotenv>=1.0",
+    "Pillow>=10",
+    "pypdfium2>=4.30",
 ]
 
 [project.optional-dependencies]
@@ -27,3 +29,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

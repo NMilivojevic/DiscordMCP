@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Image
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -69,6 +70,29 @@ def _build_mcp_server(discord_service: DiscordService) -> MCPServer:
         """
         return await discord_service.read_messages(
             channel_id, limit=limit, before_message_id=before_message_id
+        )
+
+    @mcp.tool(structured_output=False)
+    async def read_attachment(
+        channel_id: str, message_id: str, attachment_id: str, first_page: int = 1
+    ) -> list:
+        """Abre un adjunto (imagen, PDF o texto) y devuelve su contenido.
+
+        Los ids de adjuntos salen de `read_messages`. En PDFs devuelve hasta 5
+        páginas por llamada a partir de `first_page`.
+        """
+        parts = await discord_service.read_attachment(
+            channel_id, message_id, attachment_id, first_page=first_page
+        )
+        return [Image(data=p, format="jpeg") if isinstance(p, bytes) else p for p in parts]
+
+    @mcp.tool()
+    async def copy_attachments(
+        source_channel_id: str, message_id: str, target_channel_id: str, content: str = ""
+    ) -> dict:
+        """Copia los archivos adjuntos de un mensaje a otro canal o hilo, con texto opcional."""
+        return await discord_service.copy_attachments(
+            source_channel_id, message_id, target_channel_id, content=content
         )
 
     @mcp.tool()
