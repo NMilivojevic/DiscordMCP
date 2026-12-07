@@ -19,6 +19,8 @@ from starlette.routing import Mount, Route
 from .auth_middleware import BearerTokenMiddleware
 from .config import Config
 from .discord_client import DiscordService
+from .google_tasks import GoogleTasksService, register_tools
+from .pages import routes as page_routes
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +149,10 @@ def _build_mcp_server(discord_service: DiscordService) -> MCPServer:
 def build_app(config: Config) -> Starlette:
     discord_service = DiscordService(config.discord_token)
     mcp = _build_mcp_server(discord_service)
+    tasks_service = None
+    if config.google_tasks:
+        tasks_service = GoogleTasksService(*config.google_tasks)
+        register_tools(mcp, tasks_service)
 
     transport_security = None
     if config.allowed_hosts or config.allowed_origins:
@@ -173,10 +179,13 @@ def build_app(config: Config) -> Starlette:
                 yield
         finally:
             await discord_service.stop()
+            if tasks_service:
+                await tasks_service.close()
 
     app = Starlette(
         routes=[
             Route("/health", health, methods=["GET"]),
+            *page_routes,
             Mount("/", app=mcp_asgi_app),
         ],
         # Orden importa: Starlette envuelve la app en el orden de esta lista

@@ -21,6 +21,8 @@ class Config:
     streamable_http_path: str
     allowed_hosts: list[str] = field(default_factory=list)
     allowed_origins: list[str] = field(default_factory=list)
+    # (client_id, client_secret, refresh_token); None desactiva Google Tasks.
+    google_tasks: tuple[str, str, str] | None = field(default=None, repr=False)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -29,7 +31,18 @@ class Config:
             raise RuntimeError(
                 "Falta la variable de entorno DISCORD_BOT_TOKEN con el token del bot de Discord."
             )
+        google = tuple(
+            os.environ.get(name, "").strip()
+            for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN")
+        )
+        if any(google) and not all(google):
+            raise RuntimeError(
+                "Google Tasks necesita GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET y GOOGLE_REFRESH_TOKEN."
+            )
+        if all(google) and not os.environ.get("MCP_AUTH_TOKEN"):
+            raise RuntimeError("Google Tasks requiere MCP_AUTH_TOKEN para proteger el servidor.")
         return cls(
+            google_tasks=google if all(google) else None,
             discord_token=token,
             mcp_auth_token=os.environ.get("MCP_AUTH_TOKEN") or None,
             host=os.environ.get("HOST", "0.0.0.0"),

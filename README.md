@@ -109,6 +109,20 @@ Para reforzar la protección contra DNS rebinding en producción, seteá
 Si preferís no usar autenticación (sólo para pruebas rápidas, nunca en
 producción), dejá `MCP_AUTH_TOKEN` vacío y omití el header.
 
+## Google Tasks (opcional)
+
+1. En Google Cloud Console: creá un proyecto y habilitá **Google Tasks API**.
+2. Configurá la pantalla de consentimiento (External) y publicala (**In production**);
+   en modo *Testing* el refresh token vence a los 7 días.
+3. Creá un **OAuth client ID** de tipo *Web application* con redirect URI
+   `https://developers.google.com/oauthplayground`.
+4. En [OAuth Playground](https://developers.google.com/oauthplayground): engranaje →
+   *Use your own OAuth credentials*; autorizá el scope
+   `https://www.googleapis.com/auth/tasks` y canjeá el código por el refresh token.
+   El servidor publica `/` y `/privacy` para los campos *homepage* y *privacy policy*.
+5. Cargá `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` y `GOOGLE_REFRESH_TOKEN` en el
+   proveedor y volvé a desplegar. Requiere `MCP_AUTH_TOKEN`.
+
 ## Desarrollo
 
 ```bash

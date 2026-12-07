@@ -11,8 +11,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-# Rutas que deben responder sin autenticación (health checks de infraestructura).
-_EXEMPT_PATHS = {"/health", "/healthz"}
+# Rutas públicas: health checks y las páginas que pide Google OAuth.
+_EXEMPT_PATHS = {"/health", "/healthz", "/", "/privacy"}
 
 
 class BearerTokenMiddleware:
