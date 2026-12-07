@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -173,11 +175,15 @@ def build_app(config: Config) -> Starlette:
 
     @asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncIterator[None]:
-        await discord_service.start()
+        # En background: un fallo de Discord no impide que arranque el servidor.
+        discord_task = asyncio.create_task(discord_service.run_forever())
         try:
             async with mcp.session_manager.run():
                 yield
         finally:
+            discord_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await discord_task
             await discord_service.stop()
             if tasks_service:
                 await tasks_service.close()

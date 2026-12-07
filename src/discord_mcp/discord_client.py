@@ -14,6 +14,11 @@ from . import attachments
 
 logger = logging.getLogger(__name__)
 
+# Espera entre intentos de conexión: se duplica hasta el máximo. Reintentar
+# enseguida (o reiniciar el proceso) alarga los bloqueos 429 de Discord.
+RETRY_INITIAL_DELAY = 60.0
+RETRY_MAX_DELAY = 30 * 60.0
+
 
 class DiscordError(Exception):
     """Error de uso (id inválido, canal no encontrado, permisos, etc.)."""
@@ -39,9 +44,12 @@ def _parse_id(raw_id: str, kind: str) -> int:
 class DiscordService:
     """Mantiene un `discord.Client` corriendo en background y ofrece helpers async."""
 
+    # Motivo por el que el bot no está disponible; `None` si se puede usar.
+    _unavailable: str | None = None
+
     def __init__(self, token: str) -> None:
         self._token = token
-        self.client = discord.Client(intents=_build_intents())
+        self.client = self._new_client()
         self._run_task: asyncio.Task[None] | None = None
 
     async def start(self, ready_timeout: float = 60.0) -> None:
@@ -54,7 +62,16 @@ class DiscordService:
                 self._run_task.result()
                 raise DiscordError("El proceso del bot de Discord terminó antes de quedar listo.")
             try:
-                await self.client.wait_until_ready()
+                # Esperamos READY o el fin de la tarea: si el login falla mientras
+                # esperamos, READY no llega nunca.
+                ready = asyncio.ensure_future(self.client.wait_until_ready())
+                try:
+                    await asyncio.wait({ready, self._run_task}, return_when=asyncio.FIRST_COMPLETED)
+                    if not ready.done():
+                        continue
+                    ready.result()
+                finally:
+                    ready.cancel()
                 break
             except RuntimeError:
                 # `client.start()` todavía no corrió su primer paso (no inicializó
@@ -66,16 +83,55 @@ class DiscordService:
                 await asyncio.sleep(0.05)
         logger.info("Bot de Discord conectado como %s", self.client.user)
 
+    async def run_forever(self) -> None:
+        """Conecta y, si falla o se cae, reintenta con espera creciente.
+
+        Nunca deja que el error tumbe el proceso: así el servidor HTTP sigue
+        arriba y el host no entra en un ciclo de reinicios.
+        """
+        delay = RETRY_INITIAL_DELAY
+        while True:
+            self._unavailable = "conectando"
+            try:
+                await self.start()
+                self._unavailable = None
+                delay = RETRY_INITIAL_DELAY
+                await self._run_task
+                self._unavailable = "la conexión se cerró"
+            except (discord.LoginFailure, discord.PrivilegedIntentsRequired) as exc:
+                # Error de configuración: reintentar no lo arregla.
+                self._unavailable = f"error de configuración: {exc}"
+                logger.error("Bot de Discord sin conectar, %s", self._unavailable)
+                return
+            except Exception as exc:
+                self._unavailable = str(exc)
+                logger.warning("Falló la conexión con Discord: %s", exc)
+            logger.warning("Reintento de conexión con Discord en %.0f s", delay)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, RETRY_MAX_DELAY)
+            # Un cliente que falló no se puede reutilizar.
+            await self.client.close()
+            self.client = self._new_client()
+
+    def _new_client(self) -> discord.Client:
+        return discord.Client(intents=_build_intents())
+
+    def _check_available(self) -> None:
+        if self._unavailable is not None:
+            raise DiscordError(f"El bot de Discord no está disponible ({self._unavailable}).")
+
     async def stop(self) -> None:
         await self.client.close()
         if self._run_task is not None:
             self._run_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            # Un error de la tarea ya fue registrado; no debe romper el apagado.
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._run_task
 
     # -- lookups -----------------------------------------------------------
 
     def _get_guild(self, guild_id: str) -> discord.Guild:
+        self._check_available()
         gid = _parse_id(guild_id, "guild_id")
         guild = self.client.get_guild(gid)
         if guild is None:
@@ -85,6 +141,7 @@ class DiscordService:
         return guild
 
     async def _get_channel(self, channel_id: str) -> discord.abc.GuildChannel | discord.Thread:
+        self._check_available()
         cid = _parse_id(channel_id, "channel_id")
         channel = self.client.get_channel(cid)
         if channel is None:
@@ -122,6 +179,7 @@ class DiscordService:
     # -- listado -------------------------------------------------------------
 
     def list_guilds(self) -> list[dict[str, Any]]:
+        self._check_available()
         return [
             {"id": str(g.id), "name": g.name, "member_count": g.member_count}
             for g in self.client.guilds
