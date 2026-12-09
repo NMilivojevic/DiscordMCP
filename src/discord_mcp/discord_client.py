@@ -257,6 +257,10 @@ class DiscordService:
                         }
                         for a in msg.attachments
                     ],
+                    "reactions": [
+                        {"emoji": str(r.emoji), "count": r.count, "me": r.me}
+                        for r in msg.reactions
+                    ],
                 }
             )
         return messages
